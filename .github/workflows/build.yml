@@ -1,4 +1,3 @@
-
 name: Build ONS DEVICE
 
 on:
@@ -7,31 +6,79 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    timeout-minutes: 10
 
-      - name: Extract source
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Extract source ZIP
+        shell: bash
         run: |
-          mkdir -p source
-          unzip -o ONS_DEVICE_V2_SOURCE.zip -d source
-          MAKEFILE=$(find source -name Makefile -type f | head -n 1)
-          if [ -z "$MAKEFILE" ]; then
-            echo "Makefile tidak ditemukan"
+          set -e
+
+          ZIP_FILE="ONS_DEVICE_V2_SOURCE.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: Source ZIP tidak ditemukan!"
             exit 1
           fi
-          echo "PROJECT_DIR=$(dirname "$MAKEFILE")" >> "$GITHUB_ENV"
+
+          mkdir -p source
+          unzip -o "$ZIP_FILE" -d source
+
+          MAKEFILE=$(find source -type f -name Makefile -print -quit)
+
+          if [ -z "$MAKEFILE" ]; then
+            echo "ERROR: Makefile tidak ditemukan!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$MAKEFILE")
+
+          echo "Project ditemukan: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Check PSPDEV
+        run: |
+          docker run --rm \
+            -e PSPDEV=/usr/local/pspdev \
+            pspdev/pspdev:latest \
+            sh -lc '
+              export PATH="$PSPDEV/bin:$PATH"
+              echo "PSPDEV=$PSPDEV"
+              echo "PSPSDK=$(psp-config --pspsdk-path)"
+              test -f "$(psp-config --pspsdk-path)/lib/build.mak"
+              echo "PSPSDK READY"
+            '
 
       - name: Compile PSP
         run: |
           docker run --rm \
+            -e PSPDEV=/usr/local/pspdev \
             -v "$GITHUB_WORKSPACE/$PROJECT_DIR:/source" \
             -w /source \
-            pspdev/pspdev:latest make
-          test -f "$PROJECT_DIR/EBOOT.PBP"
+            pspdev/pspdev:latest \
+            sh -lc '
+              export PATH="$PSPDEV/bin:$PATH"
+              export PSPSDK="$(psp-config --pspsdk-path)"
+
+              echo "Starting ONS DEVICE build..."
+              echo "PSPDEV=$PSPDEV"
+              echo "PSPSDK=$PSPSDK"
+
+              make clean || true
+              make
+
+              test -f EBOOT.PBP
+              echo "BUILD SUCCESS"
+            '
 
       - name: Upload EBOOT
         uses: actions/upload-artifact@v4
         with:
           name: ONS-DEVICE-EBOOT
           path: ${{ env.PROJECT_DIR }}/EBOOT.PBP
+          if-no-files-found: error
+          retention-days: 7
           
