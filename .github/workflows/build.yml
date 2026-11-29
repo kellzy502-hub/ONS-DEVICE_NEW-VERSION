@@ -1,0 +1,37 @@
+
+name: Build ONS DEVICE
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract source
+        run: |
+          mkdir -p source
+          unzip -o ONS_DEVICE_V2_SOURCE.zip -d source
+          MAKEFILE=$(find source -name Makefile -type f | head -n 1)
+          if [ -z "$MAKEFILE" ]; then
+            echo "Makefile tidak ditemukan"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$MAKEFILE")" >> "$GITHUB_ENV"
+
+      - name: Compile PSP
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE/$PROJECT_DIR:/source" \
+            -w /source \
+            pspdev/pspdev:latest make
+          test -f "$PROJECT_DIR/EBOOT.PBP"
+
+      - name: Upload EBOOT
+        uses: actions/upload-artifact@v4
+        with:
+          name: ONS-DEVICE-EBOOT
+          path: ${{ env.PROJECT_DIR }}/EBOOT.PBP
+          
